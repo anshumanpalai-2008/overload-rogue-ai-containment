@@ -121,6 +121,8 @@ function parseAndValidateWaveBody(body: unknown): WaveRequestPayload {
     };
   });
 
+  const overclocked = raw.overclocked === true;
+
   return {
     facilityId,
     waveNumber,
@@ -129,6 +131,7 @@ function parseAndValidateWaveBody(body: unknown): WaveRequestPayload {
     lockedTargetNode,
     selectedNodeId,
     actionId,
+    overclocked,
     cooldowns,
     recentHistory,
   };

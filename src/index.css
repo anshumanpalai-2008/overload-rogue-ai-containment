@@ -11,7 +11,7 @@
   body,
   #root {
     min-height: 100%;
-    background-color: #060911;
+    background-color: #050810;
     color: #f1f5f9;
     font-family: var(--font-sans);
   }
@@ -40,27 +40,36 @@
   100% {
     transform: translate3d(0, 0, 0);
   }
-  15% {
-    transform: translate3d(-7px, 4px, 0);
+  12% {
+    transform: translate3d(-9px, 5px, 0);
   }
-  30% {
-    transform: translate3d(7px, -4px, 0);
+  26% {
+    transform: translate3d(9px, -5px, 0);
   }
-  45% {
-    transform: translate3d(-5px, -3px, 0);
+  42% {
+    transform: translate3d(-6px, -4px, 0);
   }
-  65% {
-    transform: translate3d(5px, 3px, 0);
+  60% {
+    transform: translate3d(6px, 4px, 0);
   }
-  82% {
-    transform: translate3d(-3px, 1px, 0);
+  78% {
+    transform: translate3d(-3px, 2px, 0);
+  }
+}
+
+@keyframes impact-flash {
+  0% {
+    opacity: 0.42;
+  }
+  100% {
+    opacity: 0;
   }
 }
 
 @keyframes callout-pop {
   0% {
     opacity: 0;
-    transform: translate3d(0, 8px, 0) scale(0.95);
+    transform: translate3d(0, 10px, 0) scale(0.92);
   }
   100% {
     opacity: 1;
@@ -70,7 +79,7 @@
 
 @keyframes laser-flow {
   from {
-    stroke-dashoffset: 48;
+    stroke-dashoffset: 64;
   }
   to {
     stroke-dashoffset: 0;
@@ -83,24 +92,73 @@
     transform: translate3d(0, 0, 0);
   }
   50% {
-    transform: translate3d(0, -4px, 0);
+    transform: translate3d(0, -5px, 0);
+  }
+}
+
+@keyframes vignette-pulse {
+  0%,
+  100% {
+    opacity: 0.35;
+  }
+  50% {
+    opacity: 0.72;
+  }
+}
+
+@keyframes scan-sweep {
+  0% {
+    transform: translate3d(0, -100%, 0);
+    opacity: 0;
+  }
+  15% {
+    opacity: 0.25;
+  }
+  85% {
+    opacity: 0.25;
+  }
+  100% {
+    transform: translate3d(0, 420px, 0);
+    opacity: 0;
+  }
+}
+
+@keyframes reticle-breathe {
+  0%,
+  100% {
+    transform: scale(1);
+    opacity: 0.85;
+  }
+  50% {
+    transform: scale(1.06);
+    opacity: 1;
   }
 }
 
 .animate-ring-slow {
   transform-origin: center;
   transform-box: fill-box;
-  animation: ring-spin-slow 24s linear infinite;
+  animation: ring-spin-slow 20s linear infinite;
+}
+
+.animate-ring-fast {
+  transform-origin: center;
+  transform-box: fill-box;
+  animation: ring-spin-slow 8s linear infinite;
 }
 
 .animate-ring-reverse {
   transform-origin: center;
   transform-box: fill-box;
-  animation: ring-spin-reverse 16s linear infinite;
+  animation: ring-spin-reverse 13s linear infinite;
 }
 
 .animate-arena-shake {
-  animation: arena-shake 360ms cubic-bezier(0.36, 0.07, 0.19, 0.97) both;
+  animation: arena-shake 380ms cubic-bezier(0.36, 0.07, 0.19, 0.97) both;
+}
+
+.animate-impact-flash {
+  animation: impact-flash 260ms ease-out forwards;
 }
 
 .animate-callout-pop {
@@ -108,20 +166,39 @@
 }
 
 .animate-laser-flow {
-  animation: laser-flow 0.65s linear infinite;
+  animation: laser-flow 0.55s linear infinite;
 }
 
 .animate-eye-hover {
-  animation: eye-hover 3.6s ease-in-out infinite;
+  animation: eye-hover 3.2s ease-in-out infinite;
+}
+
+.animate-vignette-pulse {
+  animation: vignette-pulse 1.8s ease-in-out infinite;
+}
+
+.animate-scan-sweep {
+  animation: scan-sweep 6.5s linear infinite;
+}
+
+.animate-reticle-breathe {
+  transform-origin: center;
+  transform-box: fill-box;
+  animation: reticle-breathe 1.6s ease-in-out infinite;
 }
 
 @media (prefers-reduced-motion: reduce) {
   .animate-ring-slow,
+  .animate-ring-fast,
   .animate-ring-reverse,
   .animate-arena-shake,
+  .animate-impact-flash,
   .animate-callout-pop,
   .animate-laser-flow,
-  .animate-eye-hover {
+  .animate-eye-hover,
+  .animate-vignette-pulse,
+  .animate-scan-sweep,
+  .animate-reticle-breathe {
     animation: none !important;
   }
 }

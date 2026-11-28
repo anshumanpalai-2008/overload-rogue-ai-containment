@@ -23,6 +23,7 @@ import type {
   DefenseActionId,
   FacilityId,
   GameOutcome,
+  MasteryRank,
   PrometheusWaveResponse,
   ReactorNodeId,
   WaveLogEntry,
@@ -60,6 +61,27 @@ export function evaluateBossOutcome(
   return { outcome: 'ongoing', reason: null };
 }
 
+/** Computes a deterministic end-of-match Mastery Rank from outcome, final breach, and score. */
+export function computeContainmentRank(
+  outcome: GameOutcome,
+  finalBreach: number,
+  score: number,
+): { rank: MasteryRank; title: string } {
+  if (outcome !== 'win') {
+    return { rank: 'F', title: 'Containment Lost' };
+  }
+  if (finalBreach <= 35 || score >= 3200) {
+    return { rank: 'S', title: 'Apex Vault Warden' };
+  }
+  if (finalBreach <= 60) {
+    return { rank: 'A', title: 'Elite Sentinel' };
+  }
+  if (finalBreach <= 85) {
+    return { rank: 'B', title: 'Grid Defender' };
+  }
+  return { rank: 'C', title: 'Emergency Seal' };
+}
+
 /** Creates a fresh 5-wave boss fight state for the selected facility arena. */
 export function createInitialBossState(facilityId: FacilityId): BossRunState {
   logFunctionCall('createInitialBossState', { facilityId });
@@ -69,6 +91,7 @@ export function createInitialBossState(facilityId: FacilityId): BossRunState {
     facilityId,
     wavesRemaining: GAME_RULES.MAX_WAVES,
     breach: clampBreach(arena.startingBreach),
+    previousBreach: clampBreach(arena.startingBreach),
     lockedTargetNode: arena.initialTargetNode,
     cooldowns: {
       'shield-node': 0,
@@ -79,6 +102,13 @@ export function createInitialBossState(facilityId: FacilityId): BossRunState {
     outcomeReason: null,
     bossTaunt: arena.openingTaunt,
     bossStunned: false,
+    overclockCharge: 0,
+    overclocksFired: 0,
+    surgesIntercepted: 0,
+    comboStreak: 0,
+    maxComboStreak: 0,
+    score: 0,
+    lastWasOverclocked: false,
     lastCallout: null,
     lastBreachDelta: null,
     lastVfx: 'idle',
@@ -86,6 +116,21 @@ export function createInitialBossState(facilityId: FacilityId): BossRunState {
     lastVfxNonce: 0,
     lastModelMetadata: null,
     waveHistory: [],
+  };
+}
+
+/**
+ * Applies a live Rogue Surge Orb interception inside the arena.
+ * Builds Overclock charge up to 3 (READY) and awards deterministic tactical score.
+ */
+export function applySurgeIntercept(state: BossRunState): BossRunState {
+  if (state.outcome !== 'ongoing') return state;
+  const nextCharge = Math.min(GAME_RULES.OVERCLOCK_MAX_CHARGE, state.overclockCharge + 1);
+  return {
+    ...state,
+    overclockCharge: nextCharge,
+    surgesIntercepted: state.surgesIntercepted + 1,
+    score: state.score + GAME_RULES.SURGE_INTERCEPT_POINTS,
   };
 }
 
@@ -131,30 +176,36 @@ export function resolveWaveFeedback(params: {
   lockedTargetNode: ReactorNodeId;
   breachDelta: number;
   empVerdict: DecisionEvaluation['empVerdict'];
-}): { vfxType: ArenaVfxType; calloutLabel: string; stunned: boolean } {
-  const { actionId, selectedNodeId, lockedTargetNode, breachDelta, empVerdict } = params;
+  overclocked?: boolean;
+}): { vfxType: ArenaVfxType; calloutLabel: string; stunned: boolean; cleanCounter: boolean } {
+  const { actionId, selectedNodeId, lockedTargetNode, breachDelta, empVerdict, overclocked } =
+    params;
+  const prefix = overclocked ? 'OVERCLOCK ' : '';
 
   if (actionId === 'shield-node') {
     const matched = selectedNodeId === lockedTargetNode;
     if (matched) {
       return {
         vfxType: 'shield-deflect',
-        calloutLabel: `SHIELD DEFLECTED · ${REACTOR_NODE_MAP[lockedTargetNode].label}`,
+        calloutLabel: `${prefix}SHIELD DEFLECTED · ${REACTOR_NODE_MAP[lockedTargetNode].label}`,
         stunned: false,
+        cleanCounter: true,
       };
     }
     return {
       vfxType: 'laser-hit',
       calloutLabel: `NODE EXPOSED · ${REACTOR_NODE_MAP[lockedTargetNode].label} HIT`,
       stunned: false,
+      cleanCounter: false,
     };
   }
 
   if (actionId === 'cryo-vent') {
     return {
       vfxType: 'cryo-blast',
-      calloutLabel: 'CRYO VENT SURGE',
+      calloutLabel: `${prefix}CRYO VENT SURGE`,
       stunned: false,
+      cleanCounter: true,
     };
   }
 
@@ -162,8 +213,9 @@ export function resolveWaveFeedback(params: {
   if (empVerdict === 'EMP_STUN' || breachDelta <= -10) {
     return {
       vfxType: 'emp-stun',
-      calloutLabel: 'EMP DIRECT HIT · AI STUNNED',
+      calloutLabel: `${prefix}EMP DIRECT HIT · AI STUNNED`,
       stunned: true,
+      cleanCounter: true,
     };
   }
   if (empVerdict === 'BACKFIRE' || breachDelta >= 12) {
@@ -171,12 +223,14 @@ export function resolveWaveFeedback(params: {
       vfxType: 'emp-backfire',
       calloutLabel: 'EMP BACKFIRE · BREACH SURGE',
       stunned: false,
+      cleanCounter: false,
     };
   }
   return {
     vfxType: 'laser-hit',
-    calloutLabel: 'EMP GLANCING PULSE',
+    calloutLabel: `${prefix}EMP GLANCING PULSE`,
     stunned: false,
+    cleanCounter: breachDelta <= 0,
   };
 }
 
@@ -191,9 +245,12 @@ export function applyWaveOutcome(
     decision: DecisionEvaluation;
     prometheus: PrometheusWaveResponse;
     modelMetadata: WaveModelMetadata;
+    overclocked?: boolean;
   },
 ): BossRunState {
   const { actionId, selectedNodeId, decision, prometheus, modelMetadata } = params;
+  const isOverclocked =
+    params.overclocked ?? state.overclockCharge >= GAME_RULES.OVERCLOCK_MAX_CHARGE;
 
   logFunctionCall('applyWaveOutcome', {
     facilityId: state.facilityId,
@@ -201,6 +258,7 @@ export function applyWaveOutcome(
     actionId,
     selectedNodeId,
     lockedTargetNode: state.lockedTargetNode,
+    overclocked: isOverclocked,
     responseModel: modelMetadata.responseModel,
     thinkingLevel: modelMetadata.thinkingLevel,
     breachDelta: prometheus.breach_delta,
@@ -209,7 +267,10 @@ export function applyWaveOutcome(
 
   const waveNumber = GAME_RULES.MAX_WAVES - state.wavesRemaining + 1;
   const nextWavesRemaining = Math.max(0, state.wavesRemaining - 1);
-  const nextBreach = clampBreach(state.breach + prometheus.breach_delta);
+  const appliedDelta = isOverclocked
+    ? prometheus.breach_delta + GAME_RULES.OVERCLOCK_BONUS_DELTA
+    : prometheus.breach_delta;
+  const nextBreach = clampBreach(state.breach + appliedDelta);
   const nextCooldowns = tickActionCooldowns(state.cooldowns, actionId);
   const { outcome, reason } = evaluateBossOutcome(nextWavesRemaining, nextBreach);
 
@@ -217,9 +278,19 @@ export function applyWaveOutcome(
     actionId,
     selectedNodeId,
     lockedTargetNode: state.lockedTargetNode,
-    breachDelta: prometheus.breach_delta,
+    breachDelta: appliedDelta,
     empVerdict: decision.empVerdict,
+    overclocked: isOverclocked,
   });
+
+  const nextCombo = feedback.cleanCounter ? state.comboStreak + 1 : 0;
+  const nextMaxCombo = Math.max(state.maxComboStreak, nextCombo);
+  const baseWaveScore = feedback.cleanCounter ? 350 : 100;
+  const breachBonus = appliedDelta < 0 ? Math.abs(appliedDelta) * 18 : 0;
+  const comboBonus = nextCombo > 1 ? (nextCombo - 1) * 120 : 0;
+  const overclockBonus = isOverclocked ? 250 : 0;
+  const winBonus = outcome === 'win' ? (100 - nextBreach) * 15 : 0;
+  const nextScore = state.score + baseWaveScore + breachBonus + comboBonus + overclockBonus + winBonus;
 
   const entry: WaveLogEntry = {
     waveNumber,
@@ -227,6 +298,8 @@ export function applyWaveOutcome(
     actionName: DEFENSE_ACTION_MAP[actionId].name,
     targetNode: state.lockedTargetNode,
     selectedNode: selectedNodeId,
+    overclocked: isOverclocked,
+    appliedBreachDelta: appliedDelta,
     breachBefore: state.breach,
     breachAfter: nextBreach,
     calloutLabel: feedback.calloutLabel,
@@ -239,6 +312,7 @@ export function applyWaveOutcome(
   return {
     ...state,
     wavesRemaining: nextWavesRemaining,
+    previousBreach: state.breach,
     breach: nextBreach,
     lockedTargetNode: prometheus.next_target_node,
     cooldowns: nextCooldowns,
@@ -246,8 +320,14 @@ export function applyWaveOutcome(
     outcomeReason: reason,
     bossTaunt: prometheus.boss_taunt,
     bossStunned: feedback.stunned,
+    overclockCharge: isOverclocked ? 0 : state.overclockCharge,
+    overclocksFired: isOverclocked ? state.overclocksFired + 1 : state.overclocksFired,
+    comboStreak: nextCombo,
+    maxComboStreak: nextMaxCombo,
+    score: nextScore,
+    lastWasOverclocked: isOverclocked,
     lastCallout: feedback.calloutLabel,
-    lastBreachDelta: prometheus.breach_delta,
+    lastBreachDelta: appliedDelta,
     lastVfx: feedback.vfxType,
     lastVfxTargetNode: state.lockedTargetNode,
     lastVfxNonce: state.lastVfxNonce + 1,

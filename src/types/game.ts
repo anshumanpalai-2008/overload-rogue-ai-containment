@@ -44,11 +44,17 @@ export interface ReactorNodeDefinition {
   subtitle: string;
 }
 
+export type MasteryRank = 'S' | 'A' | 'B' | 'C' | 'F';
+
+export type GameShellState = 'title' | 'playing' | 'paused' | 'gameover';
+
 export interface DefenseActionDefinition {
   id: DefenseActionId;
   name: string;
   hotkey: '1' | '2' | '3';
   shortEffect: string;
+  impactRange: string;
+  overclockImpactRange: string;
   cooldownWaves: number;
   accentTone: 'emerald' | 'cyan' | 'amber';
 }
@@ -109,6 +115,7 @@ export interface WaveRequestPayload {
   lockedTargetNode: ReactorNodeId;
   selectedNodeId: ReactorNodeId;
   actionId: DefenseActionId;
+  overclocked?: boolean;
   cooldowns: Record<DefenseActionId, number>;
   recentHistory: WaveHistorySummary[];
 }
@@ -125,6 +132,8 @@ export interface WaveLogEntry {
   actionName: string;
   targetNode: ReactorNodeId;
   selectedNode: ReactorNodeId;
+  overclocked: boolean;
+  appliedBreachDelta: number;
   breachBefore: number;
   breachAfter: number;
   calloutLabel: string;
@@ -138,12 +147,20 @@ export interface BossRunState {
   facilityId: FacilityId;
   wavesRemaining: number;
   breach: number;
+  previousBreach: number;
   lockedTargetNode: ReactorNodeId;
   cooldowns: Record<DefenseActionId, number>;
   outcome: GameOutcome;
   outcomeReason: string | null;
   bossTaunt: string;
   bossStunned: boolean;
+  overclockCharge: number;
+  overclocksFired: number;
+  surgesIntercepted: number;
+  comboStreak: number;
+  maxComboStreak: number;
+  score: number;
+  lastWasOverclocked: boolean;
   lastCallout: string | null;
   lastBreachDelta: number | null;
   lastVfx: ArenaVfxType;

@@ -2,23 +2,25 @@
  * Feature Summary: Main Application Orchestrator for VAULT BREACH
  *
  * Interactive 5-wave sci-fi arcade-strategy boss fight against rogue AI PROMETHEUS-9:
- * - Pre-game 3-step illustrated "HOW TO PLAY" briefing (`ENTER ARENA`, reopenable via `?`)
- * - Full-viewport Facility backdrop + Canvas/SVG Boss Arena (`BossArenaCanvas`) with direct
- *   clickable Reactor Nodes (`POWER`, `COOLING`, `FIREWALL`) and 3 bottom defense controls
+ * - Complete Game Shell State Machine (`document.body.dataset.state`: `'title' | 'playing' | 'paused' | 'gameover'`)
+ * - Supports `?autostart=1`, `Enter`/`Space` title start, `[Space]` live Surge Orb zap,
+ *   `[1]-[3]` defense actions, `[P]`/`[Esc]` pause, `[M]` mute, and `[R]` restart
  * - Real server-side `/api/turn` orchestration (`gemini-decision-1` -> `gemini-4-hydrogen` /
- *   `gemini-4-neon`) with deterministic state updates, retry handling, Web Audio SFX, and
- *   collapsible `AI ENGINE` telemetry drawer.
+ *   `gemini-4-neon`) with deterministic Overclock Super-Counter bonus, combo scoring, best score
+ *   persistence per facility, and collapsible `AI ENGINE` telemetry drawer
  */
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ActionDeck } from './components/ActionDeck';
 import { AiEngineDrawer } from './components/AiEngineDrawer';
-import { BossArenaCanvas } from './components/BossArenaCanvas';
+import { BossArenaCanvas, type BossArenaHandle } from './components/BossArenaCanvas';
 import { HowToPlayModal } from './components/HowToPlayModal';
 import { OutcomeModal } from './components/OutcomeModal';
+import { PauseModal } from './components/PauseModal';
 import { TopHud } from './components/TopHud';
 import { DEFENSE_ACTIONS, FACILITY_ARENA_MAP, GAME_RULES } from './config/gameConfig';
 import {
+  applySurgeIntercept,
   applyWaveOutcome,
   createInitialBossState,
   validateDefenseAction,
@@ -27,6 +29,7 @@ import type {
   BossRunState,
   DefenseActionId,
   FacilityId,
+  GameShellState,
   ReactorNodeId,
   WaveApiResponse,
   WaveRequestPayload,
@@ -34,23 +37,58 @@ import type {
 import { logFunctionCall, logFunctionError } from './utils/logger';
 import { soundFx } from './utils/soundFx';
 
+const BEST_SCORE_STORAGE_KEY = 'vault-breach-best-scores-v1';
+
 const ARENA_FALLBACK_GRADIENTS: Record<FacilityId, string> = {
   'orbital-reactor':
-    'radial-gradient(circle at 50% 25%, rgba(16, 185, 129, 0.2), rgba(6, 9, 17, 0.96) 72%)',
+    'radial-gradient(circle at 50% 25%, rgba(16, 185, 129, 0.22), rgba(5, 8, 16, 0.97) 72%)',
   'bengaluru-vault':
-    'radial-gradient(circle at 50% 25%, rgba(245, 158, 11, 0.18), rgba(6, 9, 17, 0.96) 72%)',
+    'radial-gradient(circle at 50% 25%, rgba(245, 158, 11, 0.2), rgba(5, 8, 16, 0.97) 72%)',
   'deep-sea-lab':
-    'radial-gradient(circle at 50% 25%, rgba(6, 182, 212, 0.2), rgba(6, 9, 17, 0.96) 72%)',
+    'radial-gradient(circle at 50% 25%, rgba(6, 182, 212, 0.22), rgba(5, 8, 16, 0.97) 72%)',
 };
 
+function readBestScores(): Record<FacilityId, number> {
+  const defaults: Record<FacilityId, number> = {
+    'orbital-reactor': 0,
+    'bengaluru-vault': 0,
+    'deep-sea-lab': 0,
+  };
+  if (typeof window === 'undefined') return defaults;
+  try {
+    const raw = window.localStorage.getItem(BEST_SCORE_STORAGE_KEY);
+    if (!raw) return defaults;
+    const parsed = JSON.parse(raw) as Partial<Record<FacilityId, unknown>>;
+    return {
+      'orbital-reactor': Number(parsed['orbital-reactor']) || 0,
+      'bengaluru-vault': Number(parsed['bengaluru-vault']) || 0,
+      'deep-sea-lab': Number(parsed['deep-sea-lab']) || 0,
+    };
+  } catch {
+    return defaults;
+  }
+}
+
+function shouldAutostart(): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    return new URLSearchParams(window.location.search).get('autostart') === '1';
+  } catch {
+    return false;
+  }
+}
+
 export function App() {
+  const autoStart = shouldAutostart();
   const [runState, setRunState] = useState<BossRunState>(() =>
     createInitialBossState('orbital-reactor'),
   );
-  const [isTutorialOpen, setIsTutorialOpen] = useState(true);
-  const [hasEnteredArena, setHasEnteredArena] = useState(false);
+  const [isTutorialOpen, setIsTutorialOpen] = useState(!autoStart);
+  const [hasEnteredArena, setHasEnteredArena] = useState(autoStart);
+  const [isPaused, setIsPaused] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [submittingActionId, setSubmittingActionId] = useState<DefenseActionId | null>(null);
+  const [hoveredAction, setHoveredAction] = useState<DefenseActionId | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [lastAttempt, setLastAttempt] = useState<{
     actionId: DefenseActionId;
@@ -59,24 +97,36 @@ export function App() {
   const [isEngineOpen, setIsEngineOpen] = useState(false);
   const [isMuted, setIsMuted] = useState(false);
   const [failedBackdrops, setFailedBackdrops] = useState<Record<string, boolean>>({});
+  const [bestScores, setBestScores] = useState<Record<FacilityId, number>>(readBestScores);
+  const [isNewBest, setIsNewBest] = useState(false);
 
   const abortRef = useRef<AbortController | null>(null);
+  const arenaRef = useRef<BossArenaHandle | null>(null);
 
   const activeArena = FACILITY_ARENA_MAP[runState.facilityId];
   const showBackdropImage = !failedBackdrops[activeArena.id];
 
+  const shellState: GameShellState = !hasEnteredArena
+    ? 'title'
+    : runState.outcome !== 'ongoing'
+      ? 'gameover'
+      : isPaused || isTutorialOpen
+        ? 'paused'
+        : 'playing';
+
+  // Mirror game state machine onto document.body.dataset.state for clean verification & styling
+  useEffect(() => {
+    document.body.dataset.state = shellState;
+  }, [shellState]);
+
   // Critical alarm heartbeat when Core Breach >= 75% during active play
   useEffect(() => {
-    const critical =
-      hasEnteredArena &&
-      !isTutorialOpen &&
-      runState.outcome === 'ongoing' &&
-      runState.breach >= 75;
+    const critical = shellState === 'playing' && runState.breach >= 75;
     soundFx.setCriticalAlarm(critical);
     return () => {
       soundFx.setCriticalAlarm(false);
     };
-  }, [hasEnteredArena, isTutorialOpen, runState.breach, runState.outcome]);
+  }, [runState.breach, shellState]);
 
   useEffect(() => {
     return () => {
@@ -93,8 +143,11 @@ export function App() {
     soundFx.setCriticalAlarm(false);
     setIsSubmitting(false);
     setSubmittingActionId(null);
+    setHoveredAction(null);
+    setIsPaused(false);
     setErrorMessage(null);
     setLastAttempt(null);
+    setIsNewBest(false);
     setRunState(createInitialBossState(facilityId));
   }, []);
 
@@ -102,12 +155,24 @@ export function App() {
     soundFx.playClick();
     setHasEnteredArena(true);
     setIsTutorialOpen(false);
+    setIsPaused(false);
+    if (document.activeElement instanceof HTMLElement) {
+      document.activeElement.blur();
+    }
   }, []);
 
   const handleOpenTutorial = useCallback(() => {
     soundFx.playClick();
+    setIsPaused(false);
     setIsTutorialOpen(true);
   }, []);
+
+  const handleTogglePause = useCallback(() => {
+    if (!hasEnteredArena || runState.outcome !== 'ongoing') return;
+    soundFx.playClick();
+    setIsTutorialOpen(false);
+    setIsPaused((prev) => !prev);
+  }, [hasEnteredArena, runState.outcome]);
 
   const handleSelectFacility = useCallback(
     (facilityId: FacilityId) => {
@@ -135,9 +200,17 @@ export function App() {
     setIsEngineOpen((prev) => !prev);
   }, []);
 
+  const handleInterceptSurge = useCallback(() => {
+    setRunState((prev) => {
+      const updated = applySurgeIntercept(prev);
+      soundFx.playSurgeIntercept(updated.overclockCharge);
+      return updated;
+    });
+  }, []);
+
   const executeWaveAction = useCallback(
     async (actionId: DefenseActionId, explicitNodeId?: ReactorNodeId) => {
-      if (isSubmitting) return;
+      if (isSubmitting || shellState !== 'playing') return;
 
       const validation = validateDefenseAction(runState, actionId);
       if (!validation.valid) {
@@ -146,18 +219,21 @@ export function App() {
       }
 
       const selectedNodeId = explicitNodeId ?? runState.lockedTargetNode;
+      const overclocked = runState.overclockCharge >= GAME_RULES.OVERCLOCK_MAX_CHARGE;
 
       logFunctionCall('App.executeWaveAction', {
         facilityId: runState.facilityId,
         actionId,
         selectedNodeId,
         lockedTargetNode: runState.lockedTargetNode,
+        overclocked,
         wavesRemaining: runState.wavesRemaining,
       });
 
       soundFx.playAction(actionId);
       setIsSubmitting(true);
       setSubmittingActionId(actionId);
+      setHoveredAction(null);
       setErrorMessage(null);
       setLastAttempt({ actionId, selectedNodeId });
 
@@ -173,6 +249,7 @@ export function App() {
         lockedTargetNode: runState.lockedTargetNode,
         selectedNodeId,
         actionId,
+        overclocked,
         cooldowns: runState.cooldowns,
         recentHistory: runState.waveHistory
           .slice(0, 3)
@@ -183,7 +260,7 @@ export function App() {
             targetNode: item.targetNode,
             bossTaunt: item.prometheus.boss_taunt,
             nextTargetNode: item.prometheus.next_target_node,
-            breachDelta: item.prometheus.breach_delta,
+            breachDelta: item.appliedBreachDelta,
             adaptationNote: item.prometheus.adaptation_note,
           })),
       };
@@ -211,6 +288,7 @@ export function App() {
         const nextState = applyWaveOutcome(runState, {
           actionId,
           selectedNodeId,
+          overclocked,
           decision: data.decision,
           prometheus: data.prometheus,
           modelMetadata: data.modelMetadata,
@@ -221,6 +299,17 @@ export function App() {
 
         if (nextState.outcome === 'win' || nextState.outcome === 'loss') {
           soundFx.playOutcome(nextState.outcome);
+          const prevBest = bestScores[nextState.facilityId] ?? 0;
+          if (nextState.score > prevBest) {
+            const updatedBest = { ...bestScores, [nextState.facilityId]: nextState.score };
+            setBestScores(updatedBest);
+            setIsNewBest(true);
+            try {
+              window.localStorage.setItem(BEST_SCORE_STORAGE_KEY, JSON.stringify(updatedBest));
+            } catch {
+              // ignore storage quota failures
+            }
+          }
         } else {
           soundFx.playWaveImpact(nextState.lastVfx);
         }
@@ -242,7 +331,7 @@ export function App() {
         setSubmittingActionId(null);
       }
     },
-    [isSubmitting, runState],
+    [bestScores, isSubmitting, runState, shellState],
   );
 
   // Direct clickable Reactor Node deploys SHIELD NODE directly on that exact node
@@ -259,10 +348,27 @@ export function App() {
     }
   }, [executeWaveAction, lastAttempt]);
 
-  // Arcade keyboard shortcuts: [1]-[3] for actions, [Escape] to close overlays
+  // Unified Keyboard Shortcuts: Title Enter/Space, [1]-[3] Defense, [Space] Zap Orb, [P]/[Esc] Pause, [M] Mute, [R] Restart
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.metaKey || event.ctrlKey || event.altKey) return;
+      if (event.metaKey || event.ctrlKey || event.altKey || event.repeat) return;
+
+      const target = event.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+
+      // Title screen start handshake
+      if (!hasEnteredArena && isTutorialOpen && (event.key === 'Enter' || event.key === ' ')) {
+        event.preventDefault();
+        handleEnterArena();
+        return;
+      }
 
       if (event.key === 'Escape') {
         if (isEngineOpen) {
@@ -275,19 +381,40 @@ export function App() {
           setIsTutorialOpen(false);
           return;
         }
+        if (hasEnteredArena && runState.outcome === 'ongoing') {
+          event.preventDefault();
+          setIsPaused((prev) => !prev);
+          return;
+        }
       }
 
-      if (isTutorialOpen || isEngineOpen || isSubmitting || runState.outcome !== 'ongoing') {
+      const lower = event.key.toLowerCase();
+      if (lower === 'm') {
+        event.preventDefault();
+        handleToggleMute();
         return;
       }
 
-      const target = event.target as HTMLElement | null;
-      if (
-        target &&
-        (target.tagName === 'INPUT' ||
-          target.tagName === 'TEXTAREA' ||
-          target.isContentEditable)
-      ) {
+      if (lower === 'p' && hasEnteredArena && runState.outcome === 'ongoing' && !isEngineOpen) {
+        event.preventDefault();
+        setIsTutorialOpen(false);
+        setIsPaused((prev) => !prev);
+        return;
+      }
+
+      if (lower === 'r' && hasEnteredArena && !isSubmitting && !isEngineOpen) {
+        event.preventDefault();
+        resetMatch(runState.facilityId);
+        return;
+      }
+
+      if (shellState !== 'playing' || isEngineOpen || isSubmitting) {
+        return;
+      }
+
+      if (event.key === ' ') {
+        event.preventDefault();
+        arenaRef.current?.zapNearestOrb();
         return;
       }
 
@@ -302,16 +429,23 @@ export function App() {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [
     executeWaveAction,
+    handleEnterArena,
+    handleToggleMute,
     hasEnteredArena,
     isEngineOpen,
     isSubmitting,
     isTutorialOpen,
+    resetMatch,
     runState.cooldowns,
+    runState.facilityId,
     runState.outcome,
+    shellState,
   ]);
 
+  const isCriticalDanger = shellState === 'playing' && runState.breach >= GAME_RULES.BREACH_ESCALATION_THRESHOLD;
+
   return (
-    <div className="relative flex min-h-screen flex-col overflow-x-hidden bg-[#060911] text-slate-100">
+    <div className="relative flex min-h-screen flex-col overflow-x-hidden bg-[#050810] text-slate-100">
       {/* Full-Bleed Visual Facility Backdrop + Measured Contrast Scrim */}
       <div className="pointer-events-none fixed inset-0 z-0 overflow-hidden" aria-hidden="true">
         {showBackdropImage ? (
@@ -323,7 +457,7 @@ export function App() {
             onError={() =>
               setFailedBackdrops((prev) => ({ ...prev, [activeArena.id]: true }))
             }
-            className="h-full w-full object-cover opacity-30 transition-opacity duration-500"
+            className="h-full w-full object-cover opacity-34 transition-opacity duration-500"
           />
         ) : (
           <div
@@ -336,12 +470,22 @@ export function App() {
           className="absolute inset-0"
           style={{
             background:
-              'radial-gradient(circle at 50% 30%, rgba(6, 9, 17, 0.45) 0%, rgba(6, 9, 17, 0.86) 65%, rgba(6, 9, 17, 0.97) 100%)',
+              'radial-gradient(circle at 50% 28%, rgba(5, 8, 16, 0.42) 0%, rgba(5, 8, 16, 0.85) 65%, rgba(5, 8, 16, 0.97) 100%)',
           }}
         />
+
+        {/* Peripheral Crimson Danger Vignette at >= 65% Core Breach */}
+        {isCriticalDanger && (
+          <div
+            className="animate-vignette-pulse absolute inset-0"
+            style={{
+              boxShadow: 'inset 0 0 110px rgba(239, 68, 68, 0.55)',
+            }}
+          />
+        )}
       </div>
 
-      {/* Minimal Top HUD */}
+      {/* World-Matched Top Command HUD */}
       <TopHud
         runState={runState}
         isSubmitting={isSubmitting}
@@ -349,16 +493,22 @@ export function App() {
         isEngineOpen={isEngineOpen}
         onSelectFacility={handleSelectFacility}
         onOpenTutorial={handleOpenTutorial}
+        onTogglePause={handleTogglePause}
         onToggleMute={handleToggleMute}
+        onRestart={handlePlayAgain}
         onToggleEngine={handleToggleEngine}
       />
 
       {/* Full-Viewport Interactive Boss Arena + 3 Bottom Defense Controls */}
-      <main className="relative z-10 mx-auto flex w-full max-w-[1280px] flex-1 flex-col justify-center gap-4 px-4 py-4 sm:px-6">
+      <main className="relative z-10 mx-auto flex w-full max-w-[1320px] flex-1 flex-col justify-center gap-3.5 px-4 py-3.5 sm:px-6">
         <BossArenaCanvas
+          ref={arenaRef}
           runState={runState}
           isSubmitting={isSubmitting}
+          isInteractive={shellState === 'playing' && !isEngineOpen}
+          hoveredAction={hoveredAction}
           onClickNode={handleClickReactorNode}
+          onInterceptSurge={handleInterceptSurge}
         />
 
         <ActionDeck
@@ -367,16 +517,30 @@ export function App() {
           submittingActionId={submittingActionId}
           errorMessage={errorMessage}
           canRetry={Boolean(lastAttempt)}
+          onHoverAction={setHoveredAction}
           onTriggerAction={(actionId) => void executeWaveAction(actionId)}
           onRetry={handleRetry}
         />
       </main>
 
-      {/* Pre-Game 3-Step Illustrated "HOW TO PLAY" Briefing */}
+      {/* Cinematic Pre-Game Title & 3-Step Visual Briefing */}
       <HowToPlayModal
         isOpen={isTutorialOpen}
         hasStarted={hasEnteredArena}
+        selectedFacilityId={runState.facilityId}
+        onSelectFacility={handleSelectFacility}
         onStart={handleEnterArena}
+      />
+
+      {/* Pause Modal ([P] or [Esc]) */}
+      <PauseModal
+        isOpen={isPaused && !isTutorialOpen && runState.outcome === 'ongoing'}
+        runState={runState}
+        isMuted={isMuted}
+        onResume={() => setIsPaused(false)}
+        onRestart={handlePlayAgain}
+        onOpenTutorial={handleOpenTutorial}
+        onToggleMute={handleToggleMute}
       />
 
       {/* Collapsible Gemini 4 AI Engine Telemetry Drawer */}
@@ -386,9 +550,11 @@ export function App() {
         onClose={() => setIsEngineOpen(false)}
       />
 
-      {/* Victory / Defeat Match Overlay */}
+      {/* Victory / Defeat Mastery Overlay */}
       <OutcomeModal
         runState={runState}
+        bestScore={bestScores[runState.facilityId] ?? 0}
+        isNewBest={isNewBest}
         onPlayAgain={handlePlayAgain}
         onInspectEngine={() => setIsEngineOpen(true)}
       />

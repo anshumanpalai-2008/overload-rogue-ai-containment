@@ -223,6 +223,9 @@ export function AiEngineDrawer({ isOpen, runState, onClose }: AiEngineDrawerProp
                     <div className="flex items-center justify-between gap-2 font-mono text-[11px] tabular-nums">
                       <span className="font-semibold text-white">
                         W{entry.waveNumber} · {entry.actionName}
+                        {entry.overclocked ? (
+                          <span className="ml-1.5 text-amber-300">[OVERCLOCK -6%]</span>
+                        ) : null}
                       </span>
                       <span
                         className={

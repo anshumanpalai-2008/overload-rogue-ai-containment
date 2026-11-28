@@ -370,6 +370,7 @@ export async function generatePrometheusWave(
       player_action: action.id,
       player_selected_node: selectedNode.id,
       player_matched_locked_node: matchedNode,
+      player_overclocked_super_counter: Boolean(payload.overclocked),
     },
     decisions_api_signal: {
       credibility_percent: decision.credibilityNormalized,

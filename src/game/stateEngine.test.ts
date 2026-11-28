@@ -18,8 +18,10 @@ import {
   sanitizePrometheusWaveResponse,
 } from './decisionEvaluator';
 import {
+  applySurgeIntercept,
   applyWaveOutcome,
   clampBreach,
+  computeContainmentRank,
   createInitialBossState,
   evaluateBossOutcome,
   resolveWaveFeedback,
@@ -110,6 +112,8 @@ test('applyWaveOutcome advances 5 waves cleanly and triggers Win below 100% brea
   assert.equal(state.breach, 45);
   assert.equal(state.outcome, 'win');
   assert.equal(state.waveHistory.length, 5);
+  assert.equal(state.comboStreak, 5);
+  assert.ok(state.score > 2000);
 });
 
 test('validateDefenseAction rejects actions currently on cooldown', () => {
@@ -228,4 +232,49 @@ test('sanitizePrometheusWaveResponse enforces per-action breach bounds and valid
     'BACKFIRE',
   );
   assert.equal(backfire.breach_delta, 30);
+});
+
+test('applySurgeIntercept builds Overclock charge to 3 and triggers -6% Overclock Super-Counter bonus', () => {
+  let state = createInitialBossState('orbital-reactor');
+  state = applySurgeIntercept(state);
+  state = applySurgeIntercept(state);
+  state = applySurgeIntercept(state);
+  assert.equal(state.overclockCharge, 3);
+  assert.equal(state.surgesIntercepted, 3);
+  assert.equal(state.score, 450);
+
+  // Additional intercepts cap charge at 3 while still granting score
+  state = applySurgeIntercept(state);
+  assert.equal(state.overclockCharge, 3);
+  assert.equal(state.surgesIntercepted, 4);
+
+  const next = applyWaveOutcome(state, {
+    actionId: 'shield-node',
+    selectedNodeId: 'power',
+    decision: MOCK_DECISION,
+    prometheus: {
+      boss_taunt: 'Overclock spike detected—recalibrating!',
+      next_target_node: 'firewall',
+      breach_delta: 4,
+      adaptation_note: 'Shifting beam to Firewall.',
+      reasoning_trace: 'Operator unleashed overclocked shield.',
+    },
+    modelMetadata: MOCK_META,
+  });
+
+  // 20 + (4 - 6) = 18% breach, charge resets to 0, overclocksFired = 1
+  assert.equal(next.breach, 18);
+  assert.equal(next.lastBreachDelta, -2);
+  assert.equal(next.lastWasOverclocked, true);
+  assert.equal(next.overclockCharge, 0);
+  assert.equal(next.overclocksFired, 1);
+  assert.match(next.lastCallout ?? '', /OVERCLOCK/);
+});
+
+test('computeContainmentRank awards deterministic S/A/B/C/F ranks', () => {
+  assert.equal(computeContainmentRank('win', 28, 3100).rank, 'S');
+  assert.equal(computeContainmentRank('win', 52, 2200).rank, 'A');
+  assert.equal(computeContainmentRank('win', 76, 1800).rank, 'B');
+  assert.equal(computeContainmentRank('win', 92, 1400).rank, 'C');
+  assert.equal(computeContainmentRank('loss', 100, 900).rank, 'F');
 });
