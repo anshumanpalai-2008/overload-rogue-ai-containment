@@ -1,0 +1,6 @@
+{
+  "name": "OVERLOAD: Rogue AI Containment",
+  "description": "A 5-turn cyber-thriller containment game pitting a security engineer against rogue AI PROMETHEUS-9 using real server-side Gemini 4 and Decisions API calls.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

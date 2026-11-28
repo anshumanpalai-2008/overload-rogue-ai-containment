@@ -1,0 +1,127 @@
+@import "tailwindcss";
+
+@theme {
+  --font-display: "Barlow Condensed", ui-sans-serif, system-ui, sans-serif;
+  --font-sans: "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    min-height: 100%;
+    background-color: #060911;
+    color: #f1f5f9;
+    font-family: var(--font-sans);
+  }
+}
+
+@keyframes ring-spin-slow {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes ring-spin-reverse {
+  from {
+    transform: rotate(360deg);
+  }
+  to {
+    transform: rotate(0deg);
+  }
+}
+
+@keyframes arena-shake {
+  0%,
+  100% {
+    transform: translate3d(0, 0, 0);
+  }
+  15% {
+    transform: translate3d(-7px, 4px, 0);
+  }
+  30% {
+    transform: translate3d(7px, -4px, 0);
+  }
+  45% {
+    transform: translate3d(-5px, -3px, 0);
+  }
+  65% {
+    transform: translate3d(5px, 3px, 0);
+  }
+  82% {
+    transform: translate3d(-3px, 1px, 0);
+  }
+}
+
+@keyframes callout-pop {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 8px, 0) scale(0.95);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes laser-flow {
+  from {
+    stroke-dashoffset: 48;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+@keyframes eye-hover {
+  0%,
+  100% {
+    transform: translate3d(0, 0, 0);
+  }
+  50% {
+    transform: translate3d(0, -4px, 0);
+  }
+}
+
+.animate-ring-slow {
+  transform-origin: center;
+  transform-box: fill-box;
+  animation: ring-spin-slow 24s linear infinite;
+}
+
+.animate-ring-reverse {
+  transform-origin: center;
+  transform-box: fill-box;
+  animation: ring-spin-reverse 16s linear infinite;
+}
+
+.animate-arena-shake {
+  animation: arena-shake 360ms cubic-bezier(0.36, 0.07, 0.19, 0.97) both;
+}
+
+.animate-callout-pop {
+  animation: callout-pop 200ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.animate-laser-flow {
+  animation: laser-flow 0.65s linear infinite;
+}
+
+.animate-eye-hover {
+  animation: eye-hover 3.6s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-ring-slow,
+  .animate-ring-reverse,
+  .animate-arena-shake,
+  .animate-callout-pop,
+  .animate-laser-flow,
+  .animate-eye-hover {
+    animation: none !important;
+  }
+}
