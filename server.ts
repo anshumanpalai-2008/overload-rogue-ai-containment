@@ -26,7 +26,7 @@ import type {
   ReactorNodeId,
   WaveRequestPayload,
 } from './src/types/game.ts';
-import { logFunctionCall } from './src/utils/logger.ts';
+import { logFunctionCall, redactSecretsInString } from './src/utils/logger.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -159,7 +159,8 @@ async function startServer(): Promise<void> {
         res.status(err.statusCode).json({ error: err.message, code: err.code });
         return;
       }
-      const message = err instanceof Error ? err.message : 'Unexpected server error.';
+      const message =
+        err instanceof Error ? redactSecretsInString(err.message) : 'Unexpected server error.';
       res.status(500).json({ error: message, code: 'INTERNAL_SERVER_ERROR' });
     }
   });

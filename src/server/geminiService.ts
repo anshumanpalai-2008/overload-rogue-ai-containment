@@ -29,7 +29,7 @@ import type {
   WaveApiResponse,
   WaveRequestPayload,
 } from '../types/game.ts';
-import { logFunctionCall, logGenAICall } from '../utils/logger.ts';
+import { logFunctionCall, logGenAICall, redactSecretsInString } from '../utils/logger.ts';
 
 export class GeminiPipelineError extends Error {
   public readonly statusCode: number;
@@ -123,10 +123,12 @@ function mapUpstreamError(err: unknown, stageLabel: string): {
     (status !== undefined && status >= 500) ||
     /ECONNRESET|ETIMEDOUT|fetch failed|network|unavailable|503|500/i.test(rawMessage);
 
+  const safeMessage = redactSecretsInString(rawMessage);
+
   return {
     retryable: isTransient,
     mapped: new GeminiPipelineError(
-      `${stageLabel} failed: ${rawMessage}`,
+      `${stageLabel} failed: ${safeMessage}`,
       status && status >= 400 && status < 600 ? status : 502,
       'UPSTREAM_FAILURE',
     ),

@@ -14,6 +14,23 @@ const INLINE_MEDIA_KEYS = new Set([
   'videoBytes',
 ]);
 
+const SENSITIVE_KEYS = new Set([
+  'apikey',
+  'api_key',
+  'authorization',
+  'cookie',
+  'password',
+  'secret',
+  'token',
+  'x-goog-api-key',
+]);
+
+export function redactSecretsInString(text: string): string {
+  return text
+    .replace(/AIza[0-9A-Za-z_-]{20,}/g, '[REDACTED_API_KEY]')
+    .replace(/([?&]key=)[^&\s]+/gi, '$1[REDACTED]');
+}
+
 export function sanitizeForLog(value: unknown, depth = 0): unknown {
   if (depth > 6) return '[MaxDepth]';
   if (value === null || value === undefined) return value;
@@ -21,14 +38,16 @@ export function sanitizeForLog(value: unknown, depth = 0): unknown {
     if (value.startsWith('data:') && value.includes(';base64,')) {
       return `[StrippedDataUri len=${value.length}]`;
     }
-    return value;
+    return redactSecretsInString(value);
   }
   if (typeof value !== 'object') return value;
   if (Array.isArray(value)) return value.map((item) => sanitizeForLog(item, depth + 1));
 
   const out: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
-    if (INLINE_MEDIA_KEYS.has(k) && typeof v === 'string') {
+    if (SENSITIVE_KEYS.has(k.toLowerCase())) {
+      out[k] = '[REDACTED]';
+    } else if (INLINE_MEDIA_KEYS.has(k) && typeof v === 'string') {
       out[k] = `[StrippedMediaData len=${v.length}]`;
     } else if (INLINE_MEDIA_KEYS.has(k) && typeof v === 'object' && v !== null) {
       out[k] = '[StrippedInlineMediaObject]';
